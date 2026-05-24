@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Última Milla - Registro de Incidencias v4.2</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet">
+    <!-- Cargamos QuaggaJS para un procesamiento de códigos de barras de logística ultra potente -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/quagga/0.12.1/quagga.min.js"></script>
+    <style>
+        .bg-walmart-blue { background-color: #0071dc; }
+        .border-walmart-blue { border-color: #0071dc; }
+        .text-walmart-blue { color: #0071dc; }
+        .bg-walmart-spark { background-color: #ffc220; }
+        .text-walmart-spark { color: #ffc220; }
+        .border-walmart-spark { border-color: #ffc220; }
+        /* Estilos para la cámara en vivo de Quagga */
+        #interactive.viewport { position: relative; width: 100%; height: 250px; overflow: hidden; background: #000; }
+        #interactive.viewport video { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; }
+        .drawingBuffer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
+    </style>
+</head>
+<body class="bg-slate-900 text-slate-100 font-sans min-h-screen flex flex-col justify-between">
+
+    <!-- PANTALLA DE CARGA -->
+    <div id="loading-screen" class="fixed inset-0 bg-slate-950/90 flex flex-col items-center justify-center z-[60] text-white font-bold hidden">
+        <div class="animate-spin rounded-full h-12 w-12 border-4 border-t-amber-400 border-slate-700 mb-4"></div>
+        <p id="loading-text">Guardando reporte en la nube...</p>
+    </div>
+
+    <!-- ESCÁNER DE CÁMARA INDUSTRIAL (MODAL ORIGINAL OPTIMIZADO) -->
+    <div id="scanner-modal" class="fixed inset-0 bg-slate-950/95 flex flex-col items-center justify-center z-50 p-4 hidden">
+        <div class="bg-slate-900 w-full max-w-sm rounded-3xl p-4 border border-slate-800 space-y-4">
+            <div class="flex justify-between items-center border-b border-slate-800 pb-2">
+                <h3 class="text-xs font-black uppercase text-[#ffc220] tracking-wider">Escaneando Guía...</h3>
+                <button onclick="detenerEscaneoCamara()" class="text-slate-400 hover:text-red-400 flex items-center">
+                    <span class="material-icons">cancel</span>
+                </button>
+            </div>
+            
+            <!-- Contenedor del visor de cámara -->
+            <div id="interactive" class="viewport rounded-2xl overflow-hidden relative border border-slate-700"></div>
+            
+            <div class="bg-slate-950 p-2.5 rounded-xl border border-slate-800/60 text-center">
+                <p class="text-[10px] text-slate-400 font-bold uppercase tracking-wide">Coloca el código horizontalmente y evita reflejos</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- ENCABEZADO CORPORATIVO -->
+    <header class="bg-slate-950 p-4 shadow-xl border-b border-slate-800 sticky top-0 z-40">
+        <div class="container mx-auto flex justify-between items-center">
+            <div class="flex items-center gap-3">
+                <span class="material-icons text-[#ffc220] text-3xl">local_shipping</span>
+                <div>
+                    <h1 class="text-md font-black tracking-tight leading-none text-white">Ecommerce Walmart</h1>
+                    <p class="text-[10px] font-bold text-slate-400 uppercase tracking-wide mt-1">Módulo última milla</p>
+                </div>
+            </div>
+            <div class="text-right hidden sm:block">
+                <p class="text-[9px] font-bold text-slate-400 uppercase tracking-widest">Walmart | Bodega Aurrera | Sam's Club</p>
+            </div>
+            <div class="block sm:hidden text-right">
+                <p class="text-[8px] font-bold text-slate-500 uppercase tracking-tight">WALMART / BA / SAM'S</p>
+            </div>
+        </div>
+    </header>
+
+    <!-- CONTENIDO PRINCIPAL -->
+    <main class="container mx-auto p-4 max-w-md my-auto w-full">
+        <div class="bg-slate-950 rounded-3xl p-6 shadow-2xl border border-slate-800 space-y-6">
+            
+            <div class="text-center space-y-1">
+                <h2 class="text-lg font-black text-white tracking-tight">Reportar Incidencia en Ruta</h2>
+                <p class="text-xs text-slate-400">Escanea con la cámara o teclea la guía en orden.</p>
+            </div>
+
+            <!-- PASO 1: LA GUÍA -->
+            <div class="space-y-2">
+                <label class="text-[10px] font-black text-[#ffc220] uppercase tracking-widest block">1. Escaneo / Captura de Guía</label>
+                <div class="relative flex items-center">
+                    <input type="text" id="guia-input" 
+                           class="w-full pl-4 pr-14 py-4 bg-slate-900 border-2 border-slate-800 rounded-2xl focus:border-[#0071dc] outline-none font-mono font-black text-xl text-white placeholder-slate-600 tracking-wide transition-all" 
+                           placeholder="Escribe o escanea la Guía"
+                           oninput="evaluarFlujoGuia()">
+                    
+                    <button onclick="iniciarEscaneoCamara()" title="Abrir cámara del celular" 
+                            class="absolute right-2 top-1/2 -translate-y-1/2 p-2 bg-[#0071dc] hover:bg-blue-600 text-white rounded-xl transition-all flex items-center justify-center shadow-md">
+                        <span class="material-icons text-xl text-[#ffc220]">qr_code_scanner</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- PASO 2: SELECCIÓN DE MOTIVOS -->
+            <div id="seccion-motivos" class="space-y-3 opacity-40 pointer-events-none transition-all duration-300">
+                <label class="text-[10px] font-black text-[#ffc220] uppercase tracking-widest block">2. Selecciona el Motivo</label>
+                
+                <div class="grid grid-cols-1 gap-2.5">
+                    <button onclick="seleccionarMotivo('Error en OTP', this)" class="motivo-btn w-full p-4 bg-slate-900 border border-slate-800 hover:border-slate-700 rounded-2xl font-bold text-sm text-left flex items-center justify-between text-slate-300 transition-all">
+                        <span>Error en OTP</span>
+                        <span class="material-icons text-slate-600 text-lg check-icon">radio_button_unchecked</span>
+                    </button>
+
+                    <button onclick="seleccionarMotivo('Cliente no cuenta con OTP', this)" class="motivo-btn w-full p-4 bg-slate-900 border border-slate-800 hover:border-slate-700 rounded-2xl font-bold text-sm text-left flex items-center justify-between text-slate-300 transition-all">
+                        <span>Cliente no cuenta con OTP</span>
+                        <span class="material-icons text-slate-600 text-lg check-icon">radio_button_unchecked</span>
+                    </button>
+
+                    <button onclick="seleccionarMotivo('Sin señal en punto de entrega', this)" class="motivo-btn w-full p-4 bg-slate-900 border border-slate-800 hover:border-slate-700 rounded-2xl font-bold text-sm text-left flex items-center justify-between text-slate-300 transition-all">
+                        <span>Sin señal en punto de entrega</span>
+                        <span class="material-icons text-slate-600 text-lg check-icon">radio_button_unchecked</span>
+                    </button>
+
+                    <button onclick="seleccionarMotivo('Otro', this)" class="motivo-btn w-full p-4 bg-slate-900 border border-slate-800 hover:border-slate-700 rounded-2xl font-bold text-sm text-left flex items-center justify-between text-slate-300 transition-all">
+                        <span>Otro (Especificar)</span>
+                        <span class="material-icons text-slate-600 text-lg check-icon">radio_button_unchecked</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- PASO 2.5: RECUADRO DE ESPECIFIQUE MOTIVO -->
+            <div id="seccion-especifique-motivo" class="space-y-2 hidden transition-all duration-300">
+                <label class="text-[10px] font-black text-[#ffc220] uppercase tracking-widest block">Especifique el motivo</label>
+                <textarea id="especifique-motivo-input" rows="2" 
+                          class="w-full p-4 bg-slate-900 border border-slate-800 rounded-2xl focus:border-[#0071dc] outline-none font-bold text-sm text-white placeholder-slate-600 resize-none transition-all" 
+                          placeholder="Escribe detalladamente la situación aquí..." oninput="validarBotonEnvio()"></textarea>
+            </div>
+
+            <!-- PASO 3: QUIÉN RECIBE -->
+            <div id="seccion-recibe" class="space-y-3 opacity-40 pointer-events-none transition-all duration-300">
+                <label class="text-[10px] font-black text-[#ffc220] uppercase tracking-widest block">3. ¿Quién Recibe?</label>
+                
+                <div class="grid grid-cols-2 gap-3">
+                    <button onclick="seleccionarRecibe('Titular', this)" class="recibe-btn p-4 bg-slate-900 border border-slate-800 hover:border-slate-700 rounded-2xl font-bold text-sm text-center flex flex-col items-center gap-2 text-slate-300 transition-all">
+                        <span class="material-icons text-xl recibe-check">radio_button_unchecked</span>
+                        <span>Titular</span>
+                    </button>
+
+                    <button onclick="seleccionarRecibe('Otro', this)" class="recibe-btn p-4 bg-slate-900 border border-slate-800 hover:border-slate-700 rounded-2xl font-bold text-sm text-center flex flex-col items-center gap-2 text-slate-300 transition-all">
+                        <span class="material-icons text-xl recibe-check">radio_button_unchecked</span>
+                        <span>Otro (Especificar)</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- PASO 3.5: RECUADRO DE ESPECIFIQUE QUIÉN RECIBE -->
+            <div id="seccion-especifique-recibe" class="space-y-2 hidden transition-all duration-300">
+                <label class="text-[10px] font-black text-[#ffc220] uppercase tracking-widest block">Especifique quién recibe</label>
+                <input type="text" id="especifique-recibe-input" 
+                       class="w-full p-4 bg-slate-900 border border-slate-800 rounded-2xl focus:border-[#0071dc] outline-none font-bold text-sm text-white placeholder-slate-600 transition-all" 
+                       placeholder="Ej. Nombre del vecino, familiar, etc." oninput="validarBotonEnvio()">
+            </div>
+
+            <!-- BOTÓN DE ENVÍO -->
+            <button onclick="enviarIncidencia()" id="btn-enviar" disabled 
+                    class="w-full p-5 bg-slate-800 text-slate-500 rounded-2xl font-black text-md transition-all uppercase tracking-tight cursor-not-allowed">
+                Registrar Incidencia
+            </button>
+
+        </div>
+    </main>
+
+    <footer class="bg-slate-950 p-3 text-center border-t border-slate-800">
+        <p class="text-[9px] font-bold text-slate-500 uppercase tracking-widest">Walmart de México y Centroamérica &copy; 2026</p>
+    </footer>
+
+    <script>
+        // PEGA AQUÍ TU URL DE GOOGLE APPS SCRIPT
+        const CLOUD_API_URL = "https://script.google.com/macros/s/AKfycbyfXFadA6QDFcCR273i6RX4GltZjE_qvReRCy8QB9LpJpLjQTHULWtRtT6CpnKN-1dL/exec";
+        
+        let motivoSeleccionado = "";
+        let recibeSeleccionado = "";
+        let escaneandoActivo = false;
+
+        function iniciarEscaneoCamara() {
+            document.getElementById('scanner-modal').classList.remove('hidden');
+            escaneandoActivo = true;
+
+            // Inicialización de QuaggaJS optimizado para códigos de barra logísticos (Guías de transporte)
+            Quagga.init({
+                inputStream: {
+                    name: "Live",
+                    type: "LiveStream",
+                    target: document.querySelector('#interactive'),
+                    constraints: {
+                        width: { min: 640 },
+                        height: { min: 480 },
+                        facingMode: "environment", // Forzar cámara trasera
+                        aspectRatio: { min: 1, max: 2 }
+                    },
+                    singleChannel: false
+                },
+                locator: {
+                    patchSize: "medium",
+                    halfSample: true
+                },
+                numOfWorkers: 2,
+                frequency: 10,
+                decoder: {
+                    // Formatos logísticos industriales soportados en México
+                    readers: [
+                        "code_128_reader",
+                        "ean_reader",
+                        "upc_reader",
+                        "code_39_reader",
+                        "codabar_reader",
+                        "i2of5_reader"
+                    ],
+                    multiple: false
+                },
+                locate: true
+            }, function(err) {
+                if (err) {
+                    console.error("Error iniciando Quagga: ", err);
+                    alert("⚠️ No se pudo iniciar el motor de escaneo. Asegúrate de estar usando HTTPS.");
+                    detenerEscaneoCamara();
+                    return;
+                }
+                Quagga.start();
+            });
+
+            // Al detectar un código con éxito
+            Quagga.onDetected(function(result) {
+                if (result.codeResult && result.codeResult.code && escaneandoActivo) {
+                    const codigoDetectado = result.codeResult.code;
+                    
+                    // Pequeño filtro para evitar lecturas fantasmas de códigos muy cortos
+                    if(codigoDetectado.length >= 5) {
+                        escaneandoActivo = false;
+                        document.getElementById('guia-input').value = codigoDetectado;
+                        detenerEscaneoCamara();
+                        evaluarFlujoGuia();
+                    }
+                }
+            });
+        }
+
+        function detenerEscaneoCamara() {
+            escaneandoActivo = false;
+            document.getElementById('scanner-modal').classList.add('hidden');
+            try {
+                Quagga.stop();
+            } catch(e) { }
+        }
+
+        function evaluarFlujoGuia() {
+            const guia = document.getElementById('guia-input').value.trim();
+            const seccionMotivos = document.getElementById('seccion-motivos');
+            
+            if (guia.length > 0) {
+                seccionMotivos.classList.remove('opacity-40', 'pointer-events-none');
+            } else {
+                seccionMotivos.classList.add('opacity-40', 'pointer-events-none');
+                reiniciarMotivos();
+                reiniciarRecibe();
+            }
+            validarBotonEnvio();
+        }
+
+        function seleccionarMotivo(motivo, elemento) {
+            motivoSeleccionado = motivo;
+
+            document.querySelectorAll('.motivo-btn').forEach(btn => {
+                btn.classList.remove('border-[#0071dc]', 'bg-[#0071dc]/10', 'text-[#ffc220]');
+                btn.classList.add('border-slate-800', 'bg-slate-900', 'text-slate-300');
+                btn.querySelector('.check-icon').innerText = "radio_button_unchecked";
+                btn.querySelector('.check-icon').classList.remove('text-[#ffc220]');
+                btn.querySelector('.check-icon').classList.add('text-slate-600');
+            });
+
+            elemento.classList.remove('border-slate-800', 'bg-slate-900', 'text-slate-300');
+            elemento.classList.add('border-[#0071dc]', 'bg-[#0071dc]/10', 'text-[#ffc220]');
+            elemento.querySelector('.check-icon').innerText = "check_circle";
+            elemento.querySelector('.check-icon').classList.remove('text-slate-600');
+            elemento.querySelector('.check-icon').classList.add('text-[#ffc220]');
+
+            const seccionEspecifiqueMotivo = document.getElementById('seccion-especifique-motivo');
+            const txtMotivo = document.getElementById('especifique-motivo-input');
+            
+            if (motivo === 'Otro') {
+                seccionEspecifiqueMotivo.classList.remove('hidden');
+                txtMotivo.focus();
+            } else {
+                seccionEspecifiqueMotivo.classList.add('hidden');
+                txtMotivo.value = "";
+            }
+
+            const seccionRecibe = document.getElementById('seccion-recibe');
+            seccionRecibe.classList.remove('opacity-40', 'pointer-events-none');
+
+            validarBotonEnvio();
+        }
+
+        function seleccionarRecibe(opcion, elemento) {
+            recibeSeleccionado = opcion;
+
+            document.querySelectorAll('.recibe-btn').forEach(btn => {
+                btn.classList.remove('border-[#0071dc]', 'bg-[#0071dc]/10', 'text-[#ffc220]');
+                btn.classList.add('border-slate-800', 'bg-slate-900', 'text-slate-300');
+                btn.querySelector('.recibe-check').innerText = "radio_button_unchecked";
+                btn.querySelector('.recibe-check').classList.remove('text-[#ffc220]');
+                btn.querySelector('.recibe-check').classList.add('text-slate-600');
+            });
+
+            elemento.classList.remove('border-slate-800', 'bg-slate-900', 'text-slate-300');
+            elemento.classList.add('border-[#0071dc]', 'bg-[#0071dc]/10', 'text-[#ffc220]');
+            elemento.querySelector('.recibe-check').innerText = "check_circle";
+            elemento.querySelector('.recibe-check').classList.remove('text-slate-600');
+            elemento.querySelector('.recibe-check').classList.add('text-[#ffc220]');
+
+            const seccionEspecifiqueRecibe = document.getElementById('seccion-especifique-recibe');
+            const txtRecibe = document.getElementById('especifique-recibe-input');
+
+            if (opcion === 'Otro') {
+                seccionEspecifiqueRecibe.classList.remove('hidden');
+                txtRecibe.focus();
+            } else {
+                seccionEspecifiqueRecibe.classList.add('hidden');
+                txtRecibe.value = "";
+            }
+
+            validarBotonEnvio();
+        }
+
+        function validarBotonEnvio() {
+            const guia = document.getElementById('guia-input').value.trim();
+            const txtMotivo = document.getElementById('especifique-motivo-input').value.trim();
+            const txtRecibe = document.getElementById('especifique-recibe-input').value.trim();
+            const btn = document.getElementById('btn-enviar');
+
+            let guiaOk = guia.length > 0;
+            let motivoOk = motivoSeleccionado !== "" && (motivoSeleccionado !== 'Otro' || txtMotivo.length >= 3);
+            let recibeOk = recibeSeleccionado !== "" && (recibeSeleccionado !== 'Otro' || txtRecibe.length >= 3);
+
+            if (guiaOk && motivoOk && recibeOk) {
+                btn.disabled = false;
+                btn.className = "w-full p-5 bg-[#0071dc] hover:bg-blue-600 text-white rounded-2xl font-black text-md shadow-lg transition-all uppercase tracking-tight cursor-pointer";
+            } else {
+                btn.disabled = true;
+                btn.className = "w-full p-5 bg-slate-800 text-slate-500 rounded-2xl font-black text-md transition-all uppercase tracking-tight cursor-not-allowed";
+            }
+        }
+
+        function reiniciarMotivos() {
+            motivoSeleccionado = "";
+            document.querySelectorAll('.motivo-btn').forEach(btn => {
+                btn.classList.remove('border-[#0071dc]', 'bg-[#0071dc]/10', 'text-[#ffc220]');
+                btn.classList.add('border-slate-800', 'bg-slate-900', 'text-slate-300');
+                btn.querySelector('.check-icon').innerText = "radio_button_unchecked";
+                btn.querySelector('.check-icon').classList.add('text-slate-600');
+            });
+            document.getElementById('seccion-especifique-motivo').classList.add('hidden');
+            document.getElementById('especifique-motivo-input').value = "";
+        }
+
+        function reiniciarRecibe() {
+            recibeSeleccionado = "";
+            const seccionRecibe = document.getElementById('seccion-recibe');
+            seccionRecibe.classList.add('opacity-40', 'pointer-events-none');
+            
+            document.querySelectorAll('.recibe-btn').forEach(btn => {
+                btn.classList.remove('border-[#0071dc]', 'bg-[#0071dc]/10', 'text-[#ffc220]');
+                btn.classList.add('border-slate-800', 'bg-slate-900', 'text-slate-300');
+                btn.querySelector('.recibe-check').innerText = "radio_button_unchecked";
+                btn.querySelector('.recibe-check').classList.add('text-slate-600');
+            });
+            document.getElementById('seccion-especifique-recibe').classList.add('hidden');
+            document.getElementById('especifique-recibe-input').value = "";
+        }
+
+        async function enviarIncidencia() {
+            const guia = document.getElementById('guia-input').value.trim();
+            const especifiqueMotivo = document.getElementById('especifique-motivo-input').value.trim();
+            const especifiqueRecibe = document.getElementById('especifique-recibe-input').value.trim();
+
+            if (!guia || motivoSeleccionado === "" || recibeSeleccionado === "") return;
+
+            if(CLOUD_API_URL.includes("REMPLAZAR_CON_URL")) {
+                alert(`[MODO DEMO LOCAL]\n\nGuía: ${guia}\nMotivo: ${motivoSeleccionado}\nDetalle Motivo: ${especifiqueMotivo || "N/A"}\nRecibe: ${recibeSeleccionado}\nDetalle Recibe: ${especifiqueRecibe || "N/A"}`);
+                limpiarFormulario();
+                return;
+            }
+
+            document.getElementById('loading-screen').classList.remove('hidden');
+
+            try {
+                await fetch(CLOUD_API_URL, {
+                    method: 'POST',
+                    mode: 'no-cors', 
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        action: "write_incidencia",
+                        timestamp: new Date().toLocaleString("es-MX"),
+                        guia: guia,
+                        motivo: motivoSeleccionado,
+                        detalle_motivo: especifiqueMotivo || "N/A",
+                        recibe: recibeSeleccionado,
+                        detalle_recibe: especifiqueRecibe || "N/A"
+                    })
+                });
+                
+                alert("✅ Registro procesado con éxito.");
+                limpiarFormulario();
+            } catch(err) {
+                alert("⚠️ Error de conexión. Verifica la configuración de tu red.");
+                console.error(err);
+            } finally {
+                document.getElementById('loading-screen').classList.add('hidden');
+            }
+        }
+
+        function limpiarFormulario() {
+            document.getElementById('guia-input').value = "";
+            reiniciarMotivos();
+            reiniciarRecibe();
+            evaluarFlujoGuia();
+            document.getElementById('guia-input').focus();
+        }
+
+        document.getElementById('guia-input').focus();
+    </script>
+</body>
+</html>
